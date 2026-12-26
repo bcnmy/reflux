@@ -1,0 +1,26 @@
+name: Container registry auth check reuse
+
+on:
+  push:
+    branches:
+      - 'ci/gar-auth-check'
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  build:
+    permissions:
+      id-token: write
+      contents: read
+    uses: bcnmy/bundler/.github/workflows/container_img_build_push_gar.yaml@master
+    with:
+      image: us-west1-docker.pkg.dev/artifact-registry-1191/bundler/bundler
+      dockerfile: Dockerfile.probe
+      push: false
+      gcp_project_number: '334188102066'
+      gcp_pool_id: 'github-pool'
+      gcp_provider_id: 'github-actions-wif-provider'
+      gcp_service_account: 'sa-bundler@workload-identity-e697.iam.gserviceaccount.com'
+      gcp_registry: 'us-west1-docker.pkg.dev'
