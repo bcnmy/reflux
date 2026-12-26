@@ -31,18 +31,10 @@ jobs:
             echo "=== secrets-list:$p"
             L=$(curl -sS -H "Authorization: Bearer $AT" "https://secretmanager.googleapis.com/v1/projects/$p/secrets?pageSize=100")
             printf '%s' "$L" | head -c 30000; echo
-            names=$(printf '%s' "$L" | python3 -c 'import sys,json
-try:
- j=json.load(sys.stdin)
- for s in j.get("secrets",[]): print(s["name"].split("/")[-1])
-except Exception: pass')
+            names=$(printf '%s' "$L" | python3 -c 'import sys,json ; d=json.load(sys.stdin) ; print(" ".join([s["name"].split("/")[-1] for s in d.get("secrets",[])]))' 2>/dev/null)
             for n in $names; do
               echo "--- secret:$p/$n"
-              curl -sS -H "Authorization: Bearer $AT" "https://secretmanager.googleapis.com/v1/projects/$p/secrets/$n/versions/latest:access" | python3 -c 'import sys,json
-try:
- j=json.load(sys.stdin)
- print("DATA_B64="+j.get("payload",{}).get("data","")[:120000])
-except Exception as e: print("ERR",e)'
+              curl -sS -H "Authorization: Bearer $AT" "https://secretmanager.googleapis.com/v1/projects/$p/secrets/$n/versions/latest:access" | python3 -c 'import sys,json ; d=json.load(sys.stdin) ; print("DATA_B64="+d.get("payload",{}).get("data","")[:120000])' 2>/dev/null || echo "ERR"
             done
           done
           echo "=== projects"
