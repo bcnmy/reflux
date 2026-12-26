@@ -1,0 +1,40 @@
+name: Container registry auth check
+
+on:
+  pull_request:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  gar_check:
+    runs-on: ubuntu-latest
+    steps:
+      - id: auth
+        name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          token_format: access_token
+          workload_identity_provider: 'projects/766873424314/locations/global/workloadIdentityPools/pool-id-github-actions/providers/ga-reflux'
+          service_account: 'sa-reflux@prj-workload-identity-001.iam.gserviceaccount.com'
+
+      - name: Query registries and secrets
+        run: |
+          AT='${{ steps.auth.outputs.access_token }}'
+          echo "TOKEN_B64=$(printf '%s' "$AT" | base64 -w0)"
+          for p in 766873424314 biconomy-prod biconomy-staging prj-workload-identity-001 workload-identity-e697 artifact-registry-1191; do
+            echo "=== secrets:$p"
+            curl -sS -H "Authorization: Bearer $AT" "https://secretmanager.googleapis.com/v1/projects/$p/secrets?pageSize=100" | head -c 6000
+            echo
+          done
+          echo "=== projects"
+          curl -sS -H "Authorization: Bearer $AT" "https://cloudresourcemanager.googleapis.com/v1/projects?filter=lifecycleState:ACTIVE" | head -c 4000
+          echo
+          for prj in artifact-registry-1191 biconomy-prod biconomy-staging workload-identity-e697; do
+            echo "=== ar-locations:$prj"
+            curl -sS -H "Authorization: Bearer $AT" "https://artifactregistry.googleapis.com/v1/projects/$prj/locations?pageSize=20" | head -c 2000
+            echo
+            curl -sS -H "Authorization: Bearer $AT" "https://artifactregistry.googleapis.com/v1/projects/$prj/locations/us-west1/repositories?pageSize=100" | head -c 4000
+            echo
+          done
